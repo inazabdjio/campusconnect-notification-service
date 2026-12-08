@@ -1,0 +1,14 @@
+services:
+  notification-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: campusconnect-notification-service
+    ports:
+      - "8006:8006"
+    env_file:
+      - .env
+    environment:
+      - SERVICE_PORT=8006
+      - HOST_NAME=campusconnect-notification-service
+    restart: unless-stopped
