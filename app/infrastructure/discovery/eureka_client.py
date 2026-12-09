@@ -1,7 +1,6 @@
 import logging
 import socket
 import threading
-import time
 
 import httpx
 
@@ -34,8 +33,16 @@ class EurekaClient:
 
     def _instance_payload(self) -> dict:
         scheme = "https" if self.use_https else "http"
-        base_url = f"{scheme}://{self.host_name}:{self.port}"
+        base_url = f"{scheme}://{self.host_name}" if self.port in (80, 443) else f"{scheme}://{self.host_name}:{self.port}"
         ip_addr = self._resolve_ip()
+
+        if self.use_https:
+            port_block = {"$": 80, "@enabled": "false"}
+            secure_port_block = {"$": self.port, "@enabled": "true"}
+        else:
+            port_block = {"$": self.port, "@enabled": "true"}
+            secure_port_block = {"$": 443, "@enabled": "false"}
+
         return {
             "instance": {
                 "instanceId": self.instance_id,
@@ -43,7 +50,8 @@ class EurekaClient:
                 "app": self.app_name,
                 "ipAddr": ip_addr,
                 "status": "UP",
-                "port": {"$": self.port, "@enabled": "true"},
+                "port": port_block,
+                "securePort": secure_port_block,
                 "vipAddress": self.app_name.lower(),
                 "secureVipAddress": self.app_name.lower(),
                 "dataCenterInfo": {
@@ -61,9 +69,17 @@ class EurekaClient:
             return
         url = f"{self.eureka_url}/apps/{self.app_name}"
         try:
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 resp = client.post(url, json=self._instance_payload())
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    logger.warning(
+                        "Échec enregistrement Eureka (%s) : %s - %s",
+                        url,
+                        resp.status_code,
+                        resp.text,
+                    )
+                    return
+                logger.info("Instance enregistrée sur Eureka : %s", self.instance_id)
         except Exception as exc:
             logger.warning("Enregistrement Eureka impossible pour le moment : %s", exc)
 
@@ -72,7 +88,7 @@ class EurekaClient:
             return
         url = f"{self.eureka_url}/apps/{self.app_name}/{self.instance_id}"
         try:
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=10.0) as client:
                 resp = client.put(url)
                 if resp.status_code == 404:
                     self.register()
@@ -97,7 +113,7 @@ class EurekaClient:
             return
         url = f"{self.eureka_url}/apps/{self.app_name}/{self.instance_id}"
         try:
-            with httpx.Client(timeout=3.0) as client:
+            with httpx.Client(timeout=5.0) as client:
                 client.delete(url)
         except Exception:
             pass
